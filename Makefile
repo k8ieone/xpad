@@ -1,3 +1,4 @@
+ccflags-y := -DCONFIG_JOYSTICK_XPAD_BATTERY=1
 obj-m = xpad.o
 
 KVERSION = $(shell uname -r)
