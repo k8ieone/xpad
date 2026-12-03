@@ -2206,6 +2206,10 @@ static int xpad360w_battery_get_property(struct power_supply *psy,
 		val->intval = xpad->pad_present;
 		break;
 
+	case POWER_SUPPLY_PROP_STATUS:
+		val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+		break;
+
 	case POWER_SUPPLY_PROP_SCOPE:
 		val->intval = POWER_SUPPLY_SCOPE_DEVICE;
 		break;
@@ -2230,6 +2234,7 @@ static int xpad360w_battery_get_property(struct power_supply *psy,
 }
 
 static enum power_supply_property xpad360w_battery_props[] = {
+	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_SCOPE,
