@@ -851,7 +851,7 @@ struct usb_xpad {
 #if defined(CONFIG_JOYSTICK_XPAD_LEDS)
 	struct xpad_led *led;
 #endif
-#if defined(CONFIG_JOYSTICK_XPAD_BATTERY)
+#if IS_ENABLED(CONFIG_POWER_SUPPLY)
 	struct xpad_battery *battery;
 #endif
 
@@ -2114,7 +2114,7 @@ static int xpad_led_probe(struct usb_xpad *xpad) { return 0; }
 static void xpad_led_disconnect(struct usb_xpad *xpad) { }
 #endif
 
-#if defined(CONFIG_JOYSTICK_XPAD_BATTERY)
+#if IS_ENABLED(CONFIG_POWER_SUPPLY)
 #include <linux/power_supply.h>
 
 static DEFINE_IDA(xpad_battery_pad_seq);
@@ -2151,7 +2151,9 @@ static void xpad360w_request_battery(struct usb_xpad *xpad)
 	struct xpad_output_packet *packet =
 			&xpad->out_packets[XPAD_OUT_CMD_IDX];
 
-	guard(spinlock_irqsave)(&xpad->odata_lock);
+	unsigned long flags;
+
+	spin_lock_irqsave(&xpad->odata_lock, flags);
 
 	/* "Battery status" request, answered by a state packet */
 	memset(packet->data, 0, 12);
@@ -2160,6 +2162,8 @@ static void xpad360w_request_battery(struct usb_xpad *xpad)
 	packet->pending = true;
 
 	xpad_try_sending_next_out_packet(xpad);
+
+	spin_unlock_irqrestore(&xpad->odata_lock, flags);
 }
 
 static void xpad360w_battery_poll_work(struct work_struct *work)
