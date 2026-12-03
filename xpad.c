@@ -829,6 +829,7 @@ struct usb_xpad {
 	struct usb_interface *intf;	/* usb interface */
 
 	bool pad_present;
+	char pad_serial[9];		/* hex ID of the connected 360W pad */
 	bool input_created;
 
 	struct urb *irq_in;		/* urb for interrupt in report */
@@ -1169,6 +1170,11 @@ static void xpad360w_process_packet(struct usb_xpad *xpad, u16 cmd, unsigned cha
 			schedule_work(&xpad->work);
 		}
 	}
+
+	/* Link report, the pad's ID is in bytes 10-13 (byte 5 is always 0xcc) */
+	if (data[1] == 0x0f && data[5] == 0xcc)
+		snprintf(xpad->pad_serial, sizeof(xpad->pad_serial),
+			 "%02x%02x%02x%02x", data[10], data[11], data[12], data[13]);
 
 	/* Valid pad data or state packet */
 	if (data[1] > 0x1)
@@ -2214,6 +2220,12 @@ static int xpad360w_battery_get_property(struct power_supply *psy,
 		val->intval = POWER_SUPPLY_SCOPE_DEVICE;
 		break;
 
+	case POWER_SUPPLY_PROP_SERIAL_NUMBER:
+		if (!xpad->pad_serial[0])
+			return -ENODATA;
+		val->strval = xpad->pad_serial;
+		break;
+
 	case POWER_SUPPLY_PROP_MODEL_NAME:
 		val->strval = "Xbox 360 Wireless Controller";
 		break;
@@ -2240,6 +2252,7 @@ static enum power_supply_property xpad360w_battery_props[] = {
 	POWER_SUPPLY_PROP_SCOPE,
 	POWER_SUPPLY_PROP_MODEL_NAME,
 	POWER_SUPPLY_PROP_MANUFACTURER,
+	POWER_SUPPLY_PROP_SERIAL_NUMBER,
 	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
 };
 
