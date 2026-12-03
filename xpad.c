@@ -1151,10 +1151,8 @@ static void xpad_presence_work(struct work_struct *work)
  * 01.7 - Controller present
  * 01.6 - Headset present
  * 01.1 - Pad state (Bytes 4+) valid
- * 01.0-3 - 0x0f: Connect info packet (see xpad360w_battery_packet()),
- *                sent in reply to the "announce" command
- *                (08 00 0f c0 ...) and carries the controller's
- *                serial/version info as well as its battery status.
+ * 01.0-3 - 0x00: State packet, carries the battery status (see
+ *                xpad360w_battery_packet())
  *
  */
 static void xpad360w_process_packet(struct usb_xpad *xpad, u16 cmd, unsigned char *data)
@@ -1172,20 +1170,22 @@ static void xpad360w_process_packet(struct usb_xpad *xpad, u16 cmd, unsigned cha
 		}
 	}
 
-	/* Connect info packet, carries battery status among other things */
-	if (data[1] == 0x0f) {
-		xpad360w_battery_packet(xpad, data);
-		return;
-	}
-
-	/* Valid pad data */
-	if (data[1] != 0x1)
+	/* Valid pad data or state packet */
+	if (data[1] > 0x1)
 		return;
 
+	/*
+	 * The input device (and the battery, which is registered before it)
+	 * is only guaranteed to exist while x360w_dev is set.
+	 */
 	rcu_read_lock();
 	dev = rcu_dereference(xpad->x360w_dev);
-	if (dev)
-		xpad360_process_packet(xpad, dev, cmd, &data[4]);
+	if (dev) {
+		if (data[1] == 0x1)
+			xpad360_process_packet(xpad, dev, cmd, &data[4]);
+		else
+			xpad360w_battery_packet(xpad, data);
+	}
 	rcu_read_unlock();
 }
 
@@ -2113,11 +2113,14 @@ static void xpad_led_disconnect(struct usb_xpad *xpad) { }
 
 static DEFINE_IDA(xpad_battery_pad_seq);
 
-/* Raw battery level values as reported by the wireless receiver */
-#define XPAD360W_BATTERY_EMPTY		0x00
-#define XPAD360W_BATTERY_LOW		0x01
-#define XPAD360W_BATTERY_MEDIUM	0x02
-#define XPAD360W_BATTERY_FULL		0x03
+/* Indexed by the raw level reported by the receiver, 4 means unknown */
+static const u8 xpad360w_battery_levels[] = {
+	POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL,
+	POWER_SUPPLY_CAPACITY_LEVEL_LOW,
+	POWER_SUPPLY_CAPACITY_LEVEL_NORMAL,
+	POWER_SUPPLY_CAPACITY_LEVEL_FULL,
+	POWER_SUPPLY_CAPACITY_LEVEL_UNKNOWN,
+};
 
 /*
  * Poll interval for requesting a battery status update. This mirrors
@@ -2137,15 +2140,6 @@ struct xpad_battery {
 	u8 level;
 };
 
-/*
- * xpad360w_request_battery
- *
- * Sends the "announce" command that makes the wireless receiver
- * re-run its connect handshake with the pad. As a side effect the
- * pad replies with the connect info packet parsed in
- * xpad360w_battery_packet(), which includes the current battery
- * level.
- */
 static void xpad360w_request_battery(struct usb_xpad *xpad)
 {
 	struct xpad_output_packet *packet =
@@ -2153,18 +2147,9 @@ static void xpad360w_request_battery(struct usb_xpad *xpad)
 
 	guard(spinlock_irqsave)(&xpad->odata_lock);
 
-	packet->data[0] = 0x08;
-	packet->data[1] = 0x00;
-	packet->data[2] = 0x0f;
-	packet->data[3] = 0xc0;
-	packet->data[4] = 0x00;
-	packet->data[5] = 0x00;
-	packet->data[6] = 0x00;
-	packet->data[7] = 0x00;
-	packet->data[8] = 0x00;
-	packet->data[9] = 0x00;
-	packet->data[10] = 0x00;
-	packet->data[11] = 0x00;
+	/* "Battery status" request, answered by a state packet */
+	memset(packet->data, 0, 12);
+	packet->data[3] = 0x40;
 	packet->len = 12;
 	packet->pending = true;
 
@@ -2187,27 +2172,23 @@ static void xpad360w_battery_poll_work(struct work_struct *work)
 /*
  * xpad360w_battery_packet
  *
- * Parses the 29 byte connect info packet sent by the wireless
- * receiver in reply to the announce command. Byte 17 carries the
- * battery status:
+ * Parses the state packet, sent in reply to the battery status request.
+ * Only valid while the battery is registered (see xpad360w_process_packet()).
  *
  * Byte.Bit
- * 17.6-7 - Battery level: 0 empty, 1 low, 2 medium, 3 full
- * 17.0-5 - Unknown, possibly battery/connection type. Constant
- *          across all samples gathered so far.
+ * 03.4-7 - Always 0x1, packet is ignored otherwise
+ * 04.6-7 - Battery level: 0 empty, 1 low, 2 medium, 3 full
  */
 static void xpad360w_battery_packet(struct usb_xpad *xpad, unsigned char *data)
 {
 	struct xpad_battery *battery = xpad->battery;
-	u8 level;
+	u8 level = data[4] >> 6;
 
-	if (!battery)
+	if ((data[3] & 0xf0) != 0x10)
 		return;
 
-	level = data[17] >> 6;
-
 	if (battery->level != level) {
-		battery->level = level;
+		WRITE_ONCE(battery->level, level);
 		power_supply_changed(battery->psy);
 	}
 }
@@ -2238,23 +2219,7 @@ static int xpad360w_battery_get_property(struct power_supply *psy,
 		break;
 
 	case POWER_SUPPLY_PROP_CAPACITY_LEVEL:
-		switch (battery->level) {
-		case XPAD360W_BATTERY_EMPTY:
-			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
-			break;
-		case XPAD360W_BATTERY_LOW:
-			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_LOW;
-			break;
-		case XPAD360W_BATTERY_MEDIUM:
-			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_NORMAL;
-			break;
-		case XPAD360W_BATTERY_FULL:
-			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_FULL;
-			break;
-		default:
-			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_UNKNOWN;
-			break;
-		}
+		val->intval = xpad360w_battery_levels[READ_ONCE(battery->level)];
 		break;
 
 	default:
@@ -2287,7 +2252,7 @@ static int xpad_battery_probe(struct usb_xpad *xpad)
 		return -ENOMEM;
 
 	battery->xpad = xpad;
-	battery->level = XPAD360W_BATTERY_FULL;
+	battery->level = ARRAY_SIZE(xpad360w_battery_levels) - 1;
 
 	battery->pad_nr = ida_alloc(&xpad_battery_pad_seq, GFP_KERNEL);
 	if (battery->pad_nr < 0) {
