@@ -14,4 +14,4 @@ This branch (`ci`) only holds the automation. The code lives elsewhere:
 paroj/xpad, rebases `custom` onto it in a scratch branch (`custom-next`),
 builds the module against the current and LTS Arch kernels, and if it passes
 updates `custom`. If the rebase conflicts or the build fails nothing is
-published.
+published and an issue is opened.
