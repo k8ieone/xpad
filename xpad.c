@@ -1181,7 +1181,7 @@ static void xpad360w_process_packet(struct usb_xpad *xpad, u16 cmd, unsigned cha
 		return;
 
 	/*
-	 * The input device (and the battery, which is registered before it)
+	 * The input device (and the battery, which is registered as its child)
 	 * is only guaranteed to exist while x360w_dev is set.
 	 */
 	rcu_read_lock();
@@ -2293,7 +2293,7 @@ static int xpad_battery_probe(struct usb_xpad *xpad)
 
 	psy_cfg.drv_data = battery;
 
-	battery->psy = power_supply_register(&xpad->udev->dev,
+	battery->psy = power_supply_register(&xpad->dev->dev,
 					     &battery->psy_desc, &psy_cfg);
 	if (IS_ERR(battery->psy)) {
 		error = PTR_ERR(battery->psy);
@@ -2611,19 +2611,21 @@ static int xpad_init_input(struct usb_xpad *xpad)
 	if (error)
 		goto err_destroy_ff;
 
-	error = xpad_battery_probe(xpad);
+	error = input_register_device(xpad->dev);
 	if (error)
 		goto err_disconnect_led;
 
-	error = input_register_device(xpad->dev);
-	if (error)
-		goto err_disconnect_battery;
+	/* The battery is a child of the input device, so it must come after */
+	error = xpad_battery_probe(xpad);
+	if (error) {
+		xpad_led_disconnect(xpad);
+		input_unregister_device(xpad->dev);
+		return error;
+	}
 
 	xpad->input_created = true;
 	return 0;
 
-err_disconnect_battery:
-	xpad_battery_disconnect(xpad);
 err_disconnect_led:
 	xpad_led_disconnect(xpad);
 err_destroy_ff:
