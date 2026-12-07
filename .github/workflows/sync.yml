@@ -1,0 +1,100 @@
+name: Sync with paroj/xpad
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM: https://github.com/paroj/xpad.git
+
+jobs:
+  rebase:
+    name: Update master and rebase custom
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.rebase.outputs.changed }}
+      old_custom: ${{ steps.rebase.outputs.old_custom }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream "$UPSTREAM"
+          git fetch upstream master
+
+      - name: Fast-forward master to paroj/xpad
+        run: |
+          git checkout -B master origin/master
+          git merge --ff-only upstream/master
+          git push origin master
+
+      - name: Rebase custom onto master
+        id: rebase
+        run: |
+          old=$(git rev-parse origin/custom)
+          echo "old_custom=$old" >> "$GITHUB_OUTPUT"
+          git checkout -B custom-next origin/custom
+          if git merge-base --is-ancestor master custom-next; then
+            echo "custom is already based on master"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git rebase master
+          git push --force origin custom-next
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build on ${{ matrix.kernel }}
+    needs: rebase
+    if: needs.rebase.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [linux, linux-lts]
+    steps:
+      - name: Install toolchain and kernel headers
+        run: pacman -Syu --noconfirm --needed base-devel git ${{ matrix.kernel }}-headers
+
+      - uses: actions/checkout@v4
+        with:
+          ref: custom-next
+
+      - name: Build the module
+        run: |
+          for dir in /usr/lib/modules/*/build; do
+            echo "::group::$dir"
+            make -C "$dir" M="$PWD" modules
+            test -f xpad-noone.ko
+            make -C "$dir" M="$PWD" clean
+            echo "::endgroup::"
+          done
+
+  promote:
+    name: Publish the rebased custom branch
+    needs: [rebase, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Move custom to custom-next
+        run: |
+          git push origin \
+            "refs/remotes/origin/custom-next:refs/heads/custom" \
+            "--force-with-lease=custom:${{ needs.rebase.outputs.old_custom }}"
+          git push origin --delete custom-next
