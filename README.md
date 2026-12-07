@@ -2,6 +2,15 @@
 
 Downstream fork of [paroj/xpad](https://github.com/paroj/xpad).
 
+## Features
+
+- all the improvements from [paroj/xpad](https://github.com/paroj/xpad)
+- coexistence with [xone](https://github.com/dlundqvist/xone), just like [forkymcforkface/xpad-noone](https://github.com/forkymcforkface/xpad-noone)
+- Xbox 360 Wireless Controller battery level reporting
+- more to come?
+
+---
+
 This branch (`ci`) only holds the automation. The code lives elsewhere:
 
 | Branch | Contents |
