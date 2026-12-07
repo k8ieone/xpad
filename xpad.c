@@ -2456,6 +2456,12 @@ static int xpad_probe(struct usb_interface *intf, const struct usb_device_id *id
 			xpad->mapping |= MAP_STICKS_TO_NULL;
 	}
 
+	if (xpad->xtype == XTYPE_XBOXONE) {
+		dev_info(&intf->dev, "Blocking all Xbox One controllers\n");
+		error = -ENODEV;
+		goto err_free_in_urb;
+	}
+
 	if (xpad->xtype == XTYPE_XBOXONE &&
 	    intf->cur_altsetting->desc.bInterfaceNumber != GIP_WIRED_INTF_DATA) {
 		/*
@@ -2675,7 +2681,7 @@ static int xpad_resume(struct usb_interface *intf)
 }
 
 static struct usb_driver xpad_driver = {
-	.name		= "xpad",
+	.name		= "xpad-noone",
 	.probe		= xpad_probe,
 	.disconnect	= xpad_disconnect,
 	.suspend	= xpad_suspend,
